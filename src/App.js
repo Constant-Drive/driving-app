@@ -7,6 +7,7 @@ import { QUESTIONS } from "./questions";
 const DATA_DOC = doc(db, "app", "data");
 const VISITS_DOC = doc(db, "app", "visits");
 const SOUND_DOC = doc(db, "app", "sound");
+const FUEL_DOC = doc(db, "app", "fuel"); // { days: { "YYYY-MM-DD": { petrol, lpg } } }
 const MAX_SOUND_BYTES = 700 * 1024; // Firestore document limit is 1MB (base64 adds ~33%)
 const auth = getAuth();
 
@@ -204,6 +205,12 @@ export default function App() {
   const [visitsReturn, setVisitsReturn] = useState(null);
   const [customSound, setCustomSound] = useState(null); // { name, data } or null
   const [soundMsg, setSoundMsg] = useState("");
+  const [fuel, setFuel] = useState({});
+  const [showFuelForm, setShowFuelForm] = useState(false);
+  const [fuelPetrol, setFuelPetrol] = useState("");
+  const [fuelLpg, setFuelLpg] = useState("");
+  const [fuelMsg, setFuelMsg] = useState("");
+  const [fuelDate, setFuelDate] = useState("");
   const [user, setUser] = useState(undefined); // undefined = checking, null = signed out
   const [authError, setAuthError] = useState("");
   const [accessDenied, setAccessDenied] = useState(false);
@@ -235,6 +242,30 @@ export default function App() {
       if (lock) lock.release().catch(() => {});
     };
   }, []);
+
+  // Fuel paid by the instructor for the school car (petrol / LPG), per day
+  useEffect(() => {
+    if (!user) return;
+    getDoc(FUEL_DOC)
+      .then(snap => setFuel(snap.exists() ? (snap.data().days || {}) : {}))
+      .catch(e => console.error(e));
+  }, [user]);
+
+  async function saveFuel(date, petrol, lpg) {
+    const p = Math.max(0, Number(String(petrol).replace(",", ".")) || 0);
+    const l = Math.max(0, Number(String(lpg).replace(",", ".")) || 0);
+    const entry = (p > 0 || l > 0) ? { petrol: p, lpg: l } : null;
+    try {
+      await setDoc(FUEL_DOC, { days: { [date]: entry || deleteField() } }, { merge: true });
+      setFuel(prev => { const n = { ...prev }; if (entry) n[date] = entry; else delete n[date]; return n; });
+      setFuelMsg("");
+      return true;
+    } catch (e) {
+      console.error(e);
+      setFuelMsg("⚠ Δεν αποθηκεύτηκε (" + (e.code || e.message) + ").");
+      return false;
+    }
+  }
 
   // Payment sound: the user's own uploaded file if set, otherwise the built-in cash register
   const soundAudioRef = useRef(null);
@@ -1282,7 +1313,14 @@ export default function App() {
     const dayCollected = dayEntries.reduce((sum, e) => sum + (e.paid ? sumMoney(e.notes) : 0), 0);
     const dayFeeTotal = dayEntries.reduce((sum, e) => sum + ((e.duration != null ? e.duration : 90) / 90) * 14, 0);
     const dayHasMoney = dayEntries.some(e => hasMoney(e.notes));
-    const dayDiff = Math.round((dayCollected - dayFeeTotal) * 100) / 100;
+    const dayFuel = fuel[schedViewDate] || null;
+    const dayFuelTotal = dayFuel ? (Number(dayFuel.petrol) || 0) + (Number(dayFuel.lpg) || 0) : 0;
+    const dayDiff = Math.round((dayCollected - dayFeeTotal - dayFuelTotal) * 100) / 100;
+    function openFuelForm() {
+      setFuelPetrol(dayFuel && dayFuel.petrol ? String(dayFuel.petrol) : "");
+      setFuelLpg(dayFuel && dayFuel.lpg ? String(dayFuel.lpg) : "");
+      setFuelDate(schedViewDate); setFuelMsg(""); setShowFuelForm(true); setShowSchedForm(false); setShowSmsImport(false);
+    }
     const unregCount = getUnregistered(schedule).length;
     const unknownVisits = visits ? Object.values(visits).filter(d => !d.mine).length : 0;
 
@@ -1338,6 +1376,7 @@ export default function App() {
                 <button style={s.headerMenuItem} onClick={() => { setShowHeaderMenu(false); setView("home"); }}>👥 Μαθητές</button>
                 <button style={s.headerMenuItem} onClick={() => { setShowHeaderMenu(false); setSchedDate(schedViewDate); setEditSchedId(null); setShowSchedForm(true); setShowSmsImport(false); }}>＋ Νέο Ραντεβού</button>
                 <button style={s.headerMenuItem} onClick={() => { setShowHeaderMenu(false); setShowSmsImport(true); setShowSchedForm(false); }}>📩 Εισαγωγή από SMS</button>
+                <button style={s.headerMenuItem} onClick={() => { setShowHeaderMenu(false); openFuelForm(); }}>⛽ Καύσιμα ημέρας</button>
                 <button style={s.headerMenuItem} onClick={() => { setShowHeaderMenu(false); setView("unregistered"); }}>⏳ Μη καταχωρημένα{unregCount > 0 ? ` (${unregCount})` : ""}</button>
                 <button style={s.headerMenuItem} onClick={() => { setShowHeaderMenu(false); setView("income"); }}>📊 Έσοδα</button>
                 <button style={s.headerMenuItem} onClick={() => { setShowHeaderMenu(false); setVisitsReturn(view); setView("visits"); loadVisits(); }}>🕵️ Επισκέψεις{unknownVisits > 0 ? ` (${unknownVisits} άγνωστες)` : ""}</button>
@@ -1359,9 +1398,10 @@ export default function App() {
                 {dayEntries.length > 0 && <span style={s.hoursBadge}>{Math.round(dayEntries.reduce((sum,e) => sum + (e.duration != null ? e.duration : 90), 0) / 45)} δ.ω.</span>}
                 {dayEntries.length > 0 && <span style={s.feeBadge}>{Math.round(dayEntries.reduce((sum,e) => sum + ((e.duration != null ? e.duration : 90) / 90) * 14, 0))}€</span>}
               </div>
-              {dayHasMoney && (
+              {(dayHasMoney || dayFuelTotal > 0) && (
                 <div style={{display:"flex", justifyContent:"center", flexWrap:"wrap", gap:6}}>
-                  <span style={s.collectedBadge}>{`💰 ${formatEuro(dayCollected)} εισπράξεις`}</span>
+                  {dayHasMoney && <span style={s.collectedBadge}>{`💰 ${formatEuro(dayCollected)} εισπράξεις`}</span>}
+                  {dayFuelTotal > 0 && <span style={{...s.fuelBadge, cursor:"pointer"}} onClick={openFuelForm}>{`⛽ ${formatEuro(dayFuelTotal)} καύσιμα`}</span>}
                   <span style={dayDiff > 0 ? s.diffBadgeUp : dayDiff < 0 ? s.diffBadgeDown : s.diffBadgeZero}>
                     {dayDiff > 0 ? `⚖️ +${formatEuro(dayDiff)} προς σχολή` : dayDiff < 0 ? `⚖️ ${formatEuro(dayDiff)} σου οφείλονται` : "⚖️ 0€ ισοσκελισμένο"}
                   </span>
@@ -1372,6 +1412,29 @@ export default function App() {
           </div>
           {!isToday && (
             <button style={s.todayBtn} onClick={() => setSchedViewDate(today())}>Επιστροφή στο Σήμερα</button>
+          )}
+
+          {/* Fuel for the day */}
+          {showFuelForm && (
+            <div style={s.formCard}>
+              <div style={s.sectionTitle}>{`⛽ Καύσιμα — ${formatDate(fuelDate)}`}</div>
+              <div style={{fontSize:12, color:"#888", lineHeight:1.5}}>Ό,τι πλήρωσες εσύ για το αυτοκίνητο της σχολής. Αφαιρείται από όσα οφείλεις στη σχολή στην εκκαθάριση της ημέρας.</div>
+              <div style={s.row2}>
+                <div style={{flex:1, minWidth:0}}>
+                  <label style={s.label}>Βενζίνη (€)</label>
+                  <input type="number" inputMode="decimal" min="0" step="0.01" style={s.input} placeholder="0" value={fuelPetrol} onChange={e => setFuelPetrol(e.target.value)}/>
+                </div>
+                <div style={{flex:1, minWidth:0}}>
+                  <label style={s.label}>Υγραέριο (€)</label>
+                  <input type="number" inputMode="decimal" min="0" step="0.01" style={s.input} placeholder="0" value={fuelLpg} onChange={e => setFuelLpg(e.target.value)}/>
+                </div>
+              </div>
+              {fuelMsg && <div style={{fontSize:12, fontWeight:600, color:"#c62828"}}>{fuelMsg}</div>}
+              <div style={{display:"flex", gap:8, marginTop:4}}>
+                <button style={{...s.dialogCancel, flex:1}} onClick={() => setShowFuelForm(false)}>Ακύρωση</button>
+                <button style={{...s.btnPrimary, flex:1, marginTop:0}} onClick={async () => { if (await saveFuel(fuelDate, fuelPetrol, fuelLpg)) setShowFuelForm(false); }}>Αποθήκευση</button>
+              </div>
+            </div>
           )}
 
           {/* SMS import */}
@@ -2825,6 +2888,7 @@ const s = {
   dayNavBtn:{background:"#e8eaf6",color:"#1a237e",border:"none",borderRadius:10,width:38,height:38,fontSize:20,fontWeight:700,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0},
   dayNavDate:{fontSize:15,fontWeight:700,color:"#1a237e",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:"100%"},
   countBadge:{background:"#e3f2fd",color:"#1565c0",fontSize:10,fontWeight:700,borderRadius:10,padding:"2px 6px",whiteSpace:"nowrap"},
+  fuelBadge:{background:"#fffde7",color:"#8d6e00",border:"1px solid #ffe082",fontSize:11,fontWeight:700,borderRadius:10,padding:"2px 9px",whiteSpace:"nowrap"},
   collectedBadge:{background:"#f3e5f5",color:"#6a1b9a",fontSize:11,fontWeight:700,borderRadius:10,padding:"3px 10px",whiteSpace:"nowrap"},
   diffBadgeUp:{background:"#fff3e0",color:"#e65100",fontSize:11,fontWeight:700,borderRadius:10,padding:"3px 10px",whiteSpace:"nowrap"},
   diffBadgeDown:{background:"#e3f2fd",color:"#1565c0",fontSize:11,fontWeight:700,borderRadius:10,padding:"3px 10px",whiteSpace:"nowrap"},
