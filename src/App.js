@@ -1311,7 +1311,7 @@ export default function App() {
     const isToday = schedViewDate === today();
     const isPastDay = schedViewDate < today();
     const dayCollected = dayEntries.reduce((sum, e) => sum + (e.paid ? sumMoney(e.notes) : 0), 0);
-    const dayFeeTotal = dayEntries.reduce((sum, e) => sum + ((e.duration != null ? e.duration : 90) / 90) * 14, 0);
+    const dayFeeTotal = dayEntries.reduce((sum, e) => sum + lessonFee(e), 0);
     const dayHasMoney = dayEntries.some(e => hasMoney(e.notes));
     const dayFuel = fuel[schedViewDate] || null;
     const dayFuelTotal = dayFuel ? (Number(dayFuel.petrol) || 0) + (Number(dayFuel.lpg) || 0) : 0;
@@ -1396,7 +1396,7 @@ export default function App() {
                 {isToday && <span style={s.todayTag}>Σήμερα</span>}
                 {dayEntries.length > 0 && <span style={s.countBadge}>{dayEntries.length} μαθ.</span>}
                 {dayEntries.length > 0 && <span style={s.hoursBadge}>{Math.round(dayEntries.reduce((sum,e) => sum + (e.duration != null ? e.duration : 90), 0) / 45)} δ.ω.</span>}
-                {dayEntries.length > 0 && <span style={s.feeBadge}>{Math.round(dayEntries.reduce((sum,e) => sum + ((e.duration != null ? e.duration : 90) / 90) * 14, 0))}€</span>}
+                {dayEntries.length > 0 && <span style={s.feeBadge}>{formatEuro(dayEntries.reduce((sum,e) => sum + lessonFee(e), 0))}</span>}
               </div>
               {(dayHasMoney || dayFuelTotal > 0) && (
                 <div style={{display:"flex", justifyContent:"center", flexWrap:"wrap", gap:6}}>
@@ -1917,7 +1917,7 @@ export default function App() {
 
   if (view === "income") {
     const monthEntries = schedule.filter(e => monthStrOf(e.date) === incomeMonth);
-    const feeTotal = monthEntries.reduce((sum, e) => sum + ((e.duration != null ? e.duration : 90) / 90) * 14, 0);
+    const feeTotal = monthEntries.reduce((sum, e) => sum + lessonFee(e), 0);
     const pendingEntries = monthEntries.filter(e => hasMoney(e.notes) && !e.paid).sort((a,b) => a.date.localeCompare(b.date));
     const pendingTotal = pendingEntries.reduce((sum, e) => sum + sumMoney(e.notes), 0);
     const isCurrentMonth = incomeMonth === monthStrOf(today());
@@ -1925,7 +1925,7 @@ export default function App() {
     // Group entries with fee>0 by day, for the earnings ledger
     const byDay = {};
     monthEntries.forEach(e => {
-      const fee = ((e.duration != null ? e.duration : 90) / 90) * 14;
+      const fee = lessonFee(e);
       if (fee > 0) (byDay[e.date] = byDay[e.date] || []).push({ ...e, fee });
     });
     const days = Object.keys(byDay).sort().reverse();
@@ -2616,6 +2616,15 @@ function utcMsToDateStr(ms) {
 function shiftDateStr(dateStr, deltaDays) {
   return utcMsToDateStr(dateStrToUTCms(dateStr) + deltaDays * 86400000);
 }
+// Instructor fee per teaching hour (45'): 7€ on weekdays/Sunday, 7,5€ on Saturday
+const FEE_PER_HOUR = 7;
+const FEE_PER_HOUR_SATURDAY = 7.5;
+function lessonFee(e) {
+  const mins = e.duration != null ? e.duration : 90;
+  const rate = weekdayOfDateStr(e.date) === 6 ? FEE_PER_HOUR_SATURDAY : FEE_PER_HOUR;
+  return (mins / 45) * rate;
+}
+
 function weekdayOfDateStr(dateStr) {
   return new Date(dateStrToUTCms(dateStr)).getUTCDay();
 }
