@@ -324,37 +324,53 @@ export default function App() {
     } catch (e) { console.error(e); setSoundMsg("⚠ Δεν ήταν δυνατή η επαναφορά."); }
   }
 
-  // Payment reminder: cash-register sound when a lesson with an unpaid € amount ends
+  // Payment reminder: cash-register sound when a lesson with an unpaid € amount ends.
+  // "Αργότερα" snoozes it for SNOOZE_MIN (5) minutes; it keeps coming back (same day) until marked paid.
   useEffect(() => {
+    const SNOOZE_MIN = 5;
     function check() {
-      let fired = {};
+      if (latestRef.current.dialogOpen) return; // don't cover another open dialog; try next tick
+      let fired = {}, snooze = {};
       try { fired = JSON.parse(localStorage.getItem("payReminderFired") || "{}"); } catch (e) {}
+      try { snooze = JSON.parse(localStorage.getItem("payReminderSnooze") || "{}"); } catch (e) {}
       const todayStr = today();
       const now = new Date();
+      const nowMs = now.getTime();
       const nowMin = now.getHours() * 60 + now.getMinutes();
-      const due = (latestRef.current.schedule || []).filter(e => {
-        if (e.date !== todayStr || e.paid || fired[e.id] || !hasMoney(e.notes) || !e.time) return false;
-        const dur = e.duration != null ? e.duration : 90;
-        if (dur <= 0) return false;
-        const [h, m] = e.time.split(":").map(Number);
-        const end = h * 60 + m + dur;
+      const list = (latestRef.current.schedule || []).filter(e => e.date === todayStr && !e.paid && hasMoney(e.notes) && e.time && (e.duration != null ? e.duration : 90) > 0);
+      // snoozed reminders whose time has come
+      let e = list.find(x => snooze[x.id] && nowMs >= snooze[x.id]);
+      // otherwise a lesson that just ended (within 10 minutes) and hasn't rung yet
+      if (!e) e = list.find(x => {
+        if (fired[x.id] || snooze[x.id]) return false;
+        const [h, m] = x.time.split(":").map(Number);
+        const end = h * 60 + m + (x.duration != null ? x.duration : 90);
         return nowMin >= end && nowMin - end <= 10;
       });
-      if (due.length === 0) return;
-      due.forEach(e => { fired[e.id] = todayStr; });
+      // tidy old entries (other days / already paid)
+      const ids = new Set(list.map(x => String(x.id)));
       Object.keys(fired).forEach(k => { if (fired[k] !== todayStr) delete fired[k]; });
-      try { localStorage.setItem("payReminderFired", JSON.stringify(fired)); } catch (e) {}
+      Object.keys(snooze).forEach(k => { if (!ids.has(k)) delete snooze[k]; });
+      if (e) { fired[e.id] = todayStr; delete snooze[e.id]; }
+      try { localStorage.setItem("payReminderFired", JSON.stringify(fired)); localStorage.setItem("payReminderSnooze", JSON.stringify(snooze)); } catch (err) {}
+      if (!e) return;
       playPaymentSound();
-      try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) {}
-      const e = due[0];
+      try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (err) {}
+      const id = e.id;
       setConfirmDialog({
         icon: "💰",
         message: `Τέλος μαθήματος: ${e.studentName} — πληρωμή ${formatEuro(sumMoney(e.notes))}`,
         confirmLabel: "✓ Πληρώθηκε",
-        cancelLabel: "Αργότερα",
+        cancelLabel: `Αργότερα (σε ${SNOOZE_MIN}')`,
         onConfirm: () => {
           const { schedule: cur, updateSchedule: upd } = latestRef.current;
-          upd(cur.map(x => x.id === e.id ? { ...x, paid: true } : x));
+          upd(cur.map(x => x.id === id ? { ...x, paid: true } : x));
+        },
+        onCancel: () => {
+          let sn = {};
+          try { sn = JSON.parse(localStorage.getItem("payReminderSnooze") || "{}"); } catch (err) {}
+          sn[id] = Date.now() + SNOOZE_MIN * 60000;
+          try { localStorage.setItem("payReminderSnooze", JSON.stringify(sn)); } catch (err) {}
         }
       });
     }
@@ -472,7 +488,7 @@ export default function App() {
   function updateRoutes(newRt) { setRoutes(newRt); persist(students, exercises, newRt); }
   function updateSchedule(newSch) { setSchedule(newSch); persist(students, exercises, routes, newSch); }
   const latestRef = useRef({});
-  latestRef.current = { schedule, updateSchedule, customSound };
+  latestRef.current = { schedule, updateSchedule, customSound, dialogOpen: !!confirmDialog };
   function updatePhrases(newPhr) { setPhrases(newPhr); persist(students, exercises, routes, undefined, newPhr); }
   function updateManagerPhone(newPhone) { setManagerPhone(newPhone); persist(students, exercises, routes, undefined, undefined, newPhone); }
 
