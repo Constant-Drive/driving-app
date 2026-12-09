@@ -276,6 +276,12 @@ export default function App() {
       if (soundAudioRef.current) { soundAudioRef.current.pause(); }
       const a = new Audio(cs.data);
       soundAudioRef.current = a;
+      try {
+        // route the uploaded file through the same loudness chain
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        ctx.createMediaElementSource(a).connect(loudChain(ctx, 1.4));
+        setTimeout(() => { try { ctx.close(); } catch (err) {} }, 16000);
+      } catch (err) { /* plays at normal loudness */ }
       a.play().catch(() => beep("cash"));
       setTimeout(() => { try { a.pause(); } catch (e) {} }, 15000); // never longer than 15s
     } catch (e) { beep("cash"); }
@@ -531,6 +537,18 @@ export default function App() {
 
   const SOUND_DUR = { horn: 800, hornDouble: 1300, siren: 1200, alarm: 1100, buzzer: 700, beeps: 900 };
 
+  // Makes a sound as loud as possible without distortion: boost, compress, then limit just below clipping
+  function loudChain(ctx, boost) {
+    const g = ctx.createGain(); g.gain.value = boost;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -28; comp.knee.value = 6; comp.ratio.value = 12; comp.attack.value = 0.002; comp.release.value = 0.2;
+    const makeup = ctx.createGain(); makeup.gain.value = 2.2;
+    const limit = ctx.createDynamicsCompressor();
+    limit.threshold.value = -1.5; limit.knee.value = 0; limit.ratio.value = 20; limit.attack.value = 0.001; limit.release.value = 0.1;
+    g.connect(comp); comp.connect(makeup); makeup.connect(limit); limit.connect(ctx.destination);
+    return g;
+  }
+
   function beep(typeOverride) {
     const t = typeOverride || "horn";
     try {
@@ -553,8 +571,8 @@ export default function App() {
         case "cash": {
           // Old mechanical cash register: key clatter, 4 metallic bell strikes, drawer sliding open
           const master = ctx.createGain();
-          master.gain.value = 0.68;
-          master.connect(ctx.destination);
+          master.gain.value = 1;
+          master.connect(loudChain(ctx, 1.6));
           const now = ctx.currentTime;
           const tn = (freq, start, dur, type, vol) => {
             const o = ctx.createOscillator(); const g = ctx.createGain();
@@ -1551,17 +1569,18 @@ export default function App() {
                           {e.studentName}{!studentExists && e.studentId != null && " (διαγραμμένος)"}
                         </span>
                       </span>
-                      {stuFull && stuFull.type === "retrain" && <span style={s.typeBadge}>🔄 Μετεκπ.</span>}
-                      {stuFull && stuFull.automatic && <span style={s.autoBadge}>⚙️ Αυτόματο</span>}
-                      {stuFull && stuFull.completed && <span style={s.completedBadge}>✅ Ολοκληρωμένος</span>}
-                      {stuFull && stuFull.examDate && <ExamBadge date={stuFull.examDate}/>}
                     </div>
                   </div>
-                  <div style={{display:"flex", gap:4, marginLeft:8}}>
+                  <div style={{display:"flex", gap:4, marginLeft:8, flexShrink:0}}>
                     <button style={s.editSmallBtn} onClick={() => startEditSchedule(e)}>✏️</button>
                     <button style={s.removeBtn} onClick={() => deleteScheduleEntry(e.id)}>✕</button>
                   </div>
                 </div>
+                {stuFull && (stuFull.type === "retrain" || stuFull.automatic || stuFull.completed || stuFull.examDate) && (
+                  <div style={{display:"flex", flexWrap:"wrap", gap:4, marginTop:-4, paddingLeft:62, ...fade}}>
+                    <StudentBadges st={stuFull}/>
+                  </div>
+                )}
                 {e.notes && <div style={{...s.lessonNotes, ...fade}}>{highlightMoney(e.notes)}</div>}
                 {hasMoney(e.notes) && (
                   e.paid ? (
