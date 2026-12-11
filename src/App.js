@@ -346,12 +346,12 @@ export default function App() {
       const list = (latestRef.current.schedule || []).filter(e => e.date === todayStr && !e.paid && hasMoney(e.notes) && e.time && (e.duration != null ? e.duration : 90) > 0);
       // snoozed reminders whose time has come
       let e = list.find(x => snooze[x.id] && nowMs >= snooze[x.id]);
-      // otherwise a lesson that just ended (within 10 minutes) and hasn't rung yet
+      // otherwise any lesson of today that has ended and hasn't rung yet (even hours later, e.g. app was in the background)
       if (!e) e = list.find(x => {
         if (fired[x.id] || snooze[x.id]) return false;
         const [h, m] = x.time.split(":").map(Number);
         const end = h * 60 + m + (x.duration != null ? x.duration : 90);
-        return nowMin >= end && nowMin - end <= 10;
+        return nowMin >= end;
       });
       // tidy old entries (other days / already paid)
       const ids = new Set(list.map(x => String(x.id)));
@@ -365,7 +365,7 @@ export default function App() {
       const id = e.id;
       setConfirmDialog({
         icon: "💰",
-        message: `Τέλος μαθήματος: ${e.studentName} — πληρωμή ${formatEuro(sumMoney(e.notes))}`,
+        message: `Τέλος μαθήματος ${e.time}–${addMinutesToTime(e.time, e.duration != null ? e.duration : 90)}: ${e.studentName} — πληρωμή ${formatEuro(sumMoney(e.notes))}`,
         confirmLabel: "✓ Πληρώθηκε",
         cancelLabel: `Αργότερα (σε ${SNOOZE_MIN}')`,
         onConfirm: () => {
